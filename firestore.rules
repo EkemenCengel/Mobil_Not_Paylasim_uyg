@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Yardımcı fonksiyon: Kullanıcı giriş yapmış mı?
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Yardımcı fonksiyon: Kullanıcının UID'si
+    function userId() {
+      return request.auth.uid;
+    }
+    
+    // Users koleksiyonu
+    match /users/{uid} {
+      // Herkes kendi profilini okuyabilir/yazabilir
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && userId() == uid;
+    }
+    
+    // Folders koleksiyonu
+    match /folders/{folderId} {
+      // Yardımcı: Klasör sahibi mi?
+      function isOwner() {
+        return isAuthenticated() && resource.data.ownerId == userId();
+      }
+      
+      // Yardımcı: Klasör üyesi mi?
+      function isMember() {
+        return isAuthenticated() && userId() in resource.data.memberUids;
+      }
+      
+      // Okuma: Üye olan herkes okuyabilir
+      allow read: if isMember();
+      
+      // Oluşturma: Giriş yapmış herkes klasör oluşturabilir
+      allow create: if isAuthenticated() 
+        && request.resource.data.ownerId == userId();
+      
+      // Güncelleme: Sadece sahip
+      allow update: if isOwner();
+      
+      // Silme: Sadece sahip
+      allow delete: if isOwner();
+      
+      // Notes alt koleksiyonu
+      match /notes/{noteId} {
+        // Yardımcı: Üst klasörün verisi
+        function folderData() {
+          return get(/databases/$(database)/documents/folders/$(folderId)).data;
+        }
+        
+        // Yardımcı: Üst klasör üyesi mi?
+        function isFolderMember() {
+          return isAuthenticated() && userId() in folderData().memberUids;
+        }
+        
+        // Yardımcı: Üst klasör sahibi mi?
+        function isFolderOwner() {
+          return isAuthenticated() && folderData().ownerId == userId();
+        }
+        
+        // Okuma: Klasör üyesi olan herkes
+        allow read: if isFolderMember();
+        
+        // Oluşturma: Klasör üyesi olan herkes (owner veya editor)
+        allow create: if isFolderMember() 
+          && request.resource.data.createdBy == userId();
+        
+        // Güncelleme: Klasör üyesi olan herkes
+        allow update: if isFolderMember();
+        
+        // Silme: Not sahibi veya klasör sahibi
+        allow delete: if isFolderOwner() || 
+          (isFolderMember() && resource.data.createdBy == userId());
+      }
+    }
+  }
+}
